@@ -249,35 +249,38 @@ function marks(A) {
   const last = A.g.at(-1);
   if (last) {
     const F = nextPeriod(A), e = ovEst(last.start, TODAY), cur = diff(TODAY, last.start) + 1;
-    if (!F.nobase) for (let d = F.from; d <= F.to; d = add(d, 1)) pper.add(d);
+    if (!F.nobase) for (let d = F.from; d <= F.to; d = add(d, 1)) if (diff(F.to, F.from) <= 6 || Math.abs(diff(d, F.center)) <= 2) pper.add(d);
+    // menstruação em andamento: mostra os dias esperados (duração habitual) mesmo que só o 1º dia tenha sido registrado
+    if (diff(TODAY, last.end) <= 1) for (let d = last.start; d <= add(last.start, A.period - 1); d = add(d, 1)) per.add(d);
     if (F.late && !F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
     if (F.late && F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
     if (e) mark(e.date);
     else if (isRegular(A)) {
       for (let k = 1; k <= 3; k++) { const ns = add(last.start, k * A.cycle); mark(add(ns, -A.luteal)); if (k > 1) for (let j = 0; j < A.period; j++) pper.add(add(ns, j)); }
-    } else {
-      const maxOd = Math.max(...A.ovSamples.map(x => x[0]));
-      for (let i = Math.max(cur - 1, 0); i <= maxOd + 2; i++) { const p = fertProb(A, i + 1, cur); if (p !== null && p >= .15) fert.set(add(last.start, i), p); }
-    }
-    // ciclo seguinte: previsto a partir da menstruação prevista + mediana dos seus ciclos
-    if (!isRegular(A) && !F.nobase) {
-      const c2 = F.center;
-      for (let d = add(c2, A.lo); d <= add(c2, A.hi); d = add(d, 1)) pper2.add(d);
-      for (let i = 0; i <= A.hi + 2; i++) { const p = fertProb(A, i + 1, 0); if (p !== null && p >= .45) { const dd = add(c2, i); if (!fert.has(dd)) fert.set(dd, p * .7); } }
     }
   }
-  // ovulação prevista no cenário atual: distribuição do dia da ovulação a partir da próxima menstruação (ou de hoje, se atrasada)
-  const ovp = new Map();
+  // ovulação prevista: distribuição do dia da ovulação (a partir do ciclo atual, se ainda não ovulou, senão do próximo)
+  const ovp = new Map(), nx = {};
+  const dist = (st0, from) => {
+    const pr = new Map(), tw = A.ovSamples.reduce((t, x) => t + x[1], 0) || 1;
+    for (const [od, w] of A.ovSamples) for (let k = -2; k <= 2; k++) { const d = add(st0, od - 1 + k); if (!from || d >= from) pr.set(d, (pr.get(d) || 0) + (w / tw) * (3 - Math.abs(k)) / 9); }
+    const tot = [...pr.values()].reduce((a, b) => a + b, 0) || 1; for (const [d, v] of pr) pr.set(d, v / tot);
+    let acc = 0, lo = null, hi = null; for (const d of [...pr.keys()].sort()) { acc += pr.get(d); if (lo === null && acc >= .1) lo = d; if (hi === null && acc >= .9) hi = d; }
+    return { pr, mode: [...pr.entries()].sort((a, b) => b[1] - a[1])[0][0], range: [lo, hi] };
+  };
   if (last) {
-    const F2 = nextPeriod(A);
+    const F2 = nextPeriod(A), e2 = ovEst(last.start, TODAY), happened = e2 && e2.level !== 'iminente';
     if (!F2.nobase) {
-      const st0 = F2.center > TODAY ? F2.center : add(TODAY, 1), pr = new Map(), spread = (c, w) => { for (let k = -2; k <= 2; k++) pr.set(add(c, k), (pr.get(add(c, k)) || 0) + w * (3 - Math.abs(k)) / 9); };
-      const tw = A.ovSamples.reduce((t, x) => t + x[1], 0) || 1;
-      for (const [od, w] of A.ovSamples) spread(add(st0, od - 1), w / tw);
-      ovp.st0 = st0; ovp.mode = [...pr.entries()].sort((a, b) => b[1] - a[1])[0][0];
-      const mx = Math.max(...pr.values()), tot = [...pr.values()].reduce((a, b) => a + b, 0); let acc = 0; ovp.range = [null, null];
-      for (const d of [...pr.keys()].sort()) { acc += pr.get(d) / tot; if (ovp.range[0] === null && acc >= .1) ovp.range[0] = d; if (ovp.range[1] === null && acc >= .9) ovp.range[1] = d; }
-      for (const [d, p] of pr) if (p >= mx * .4 && d >= TODAY) ovp.set(d, p / mx);
+      const stN = F2.center > TODAY ? F2.center : add(TODAY, 1); nx.st0 = stN; Object.assign(nx, dist(stN, null));
+      const curCycle = !happened && !F2.late, D = curCycle ? dist(last.start, TODAY) : nx;
+      ovp.st0 = curCycle ? last.start : stN; ovp.mode = D.mode; ovp.range = D.range; ovp.cur = curCycle;
+      const mx = Math.max(...D.pr.values());
+      for (const [d, p] of D.pr) if (p >= mx * .6 && d >= TODAY) ovp.set(d, p / mx);
+      if (curCycle) {
+        const fp = new Map(); let fm = 0;
+        for (let d = TODAY; d <= add(TODAY, 60); d = add(d, 1)) { let p = 0; for (let k = -1; k <= 5; k++) p += D.pr.get(add(d, k)) || 0; fp.set(d, p); fm = Math.max(fm, p); }
+        for (const [d, p] of fp) if (p >= fm * .45 && !per.has(d)) fert.set(d, p >= fm * .8 ? 1 : .4);
+      }
     }
   }
   // fases: folicular e lútea de cada ciclo (passados, atual e previsto)
@@ -286,16 +289,16 @@ function marks(A) {
   A.g.forEach((x, i) => { const nx = A.g[i + 1]?.start; if (!nx) return; const o = [...ov].find(d => d >= x.start && d < nx); if (o) { rng(add(x.end, 1), add(o, -1), 'fol'); rng(add(o, 1), add(nx, -1), 'lut'); } });
   if (last) {
     const F2 = nextPeriod(A), e2 = ovEst(last.start, TODAY), odm = ovMedianDay(A, diff(TODAY, last.start) + 1);
-    const oc = e2 ? e2.date : odm != null ? add(last.start, odm - 1) : null;
+    const oc = e2 ? e2.date : ovp.cur ? ovp.mode : odm != null ? add(last.start, odm - 1) : null;
     if (oc) {
       let lutEnd = F2.nobase ? add(oc, A.luteal) : add(F2.center, -1); if (lutEnd <= oc) lutEnd = add(oc, A.luteal);
       rng(add(last.end, 1), add(oc, -1), 'fol'); rng(add(oc, 1), lutEnd, 'lut');
       tl.cur = { start: last.start, end: last.end, ov: oc, evid: !!e2, level: e2?.level, src: e2?.src, fert: [add(oc, -5), add(oc, 1)], fol: [add(last.end, 1), add(oc, -1)], lut: [add(oc, 1), lutEnd], mens: [F2.from, F2.to], center: F2.center, late: F2.late, nobase: F2.nobase };
     }
-    if (ovp.mode) {
-      const st0 = ovp.st0, no = ovp.mode;
+    if (nx.mode) {
+      const st0 = nx.st0, no = nx.mode;
       rng(add(st0, A.period), add(no, -1), 'fol'); rng(add(no, 1), add(no, A.luteal), 'lut');
-      tl.next = { start: st0, mens: [st0, add(st0, A.period - 1)], fol: [add(st0, A.period), add(no, -1)], fert: [add(no, -5), add(no, 1)], ov: no, ovRange: ovp.range, lut: [add(no, 1), add(no, A.luteal)], nextStart: add(no, A.luteal + 1) };
+      tl.next = { start: st0, mens: [st0, add(st0, A.period - 1)], fol: [add(st0, A.period), add(no, -1)], fert: [add(no, -5), add(no, 1)], ov: no, ovRange: nx.range, lut: [add(no, 1), add(no, A.luteal)], nextStart: add(no, A.luteal + 1) };
     }
   }
   return { per, pper, pper2, fert, ov, late, ovp, ph, tl };
@@ -795,18 +798,18 @@ function vCal() {
   else if (A.g.length) {
     const c = conceiveInfo(A), F = c.F;
     const win = c.win ? sr(c.win[0], c.win[1]) : '—', best = c.best ? sr(c.best[0], c.best[1]) : '';
-    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : sr(F.from, F.to)}</b><em>${F.nobase ? 'além do histórico' : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div><p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
+    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : diff(F.to, F.from) > 6 && !F.late ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.nobase ? 'além do histórico' : diff(F.to, F.from) > 6 && !F.late ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div><p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
   }
   if (!pg && A.g.length) {
     const past = [...K.ov].filter(d => d <= TODAY).sort(), lastOv = past.at(-1), pk = [...K.ovp.entries()].sort((a, b) => b[1] - a[1])[0], ks = [...K.ovp.keys()].sort();
     const e = ovEst(A.g.at(-1).start, TODAY);
-    if (lastOv || pk) winCard += `<div class="list" style="margin-top:10px">${more('Ovulação', `${past.length ? `<p><b>Dias em que você provavelmente ovulou</b> (marcados em verde sólido no calendário):</p>${past.slice(-6).reverse().map(d => `<p style="margin:3px 0">• ${fmt(d, { weekday: 'short', day: 'numeric', month: 'long' })}${d === lastOv && e ? ` · ${e.level} (${ovSrc(A.g.at(-1).start, TODAY)})` : ''}</p>`).join('')}` : ''}${pk ? `<p style="margin-top:12px"><b>Previsão para o próximo ciclo</b></p><p>Mais provável por volta de <b>${fmt(pk[0], { day: 'numeric', month: 'long' })}</b>, na maioria dos cenários entre ${sd(K.ovp.range[0])} e ${sd(K.ovp.range[1])} (contornos pontilhados no calendário; os mais fortes são os mais prováveis).</p><p class="mute small">Calculada a partir do dia da ovulação dos seus ciclos anteriores, contando do início da próxima menstruação${F0late(A) ? ', que ainda não veio: se ela começar mais tarde, estas datas se deslocam junto' : ''}.</p>` : ''}<p class="note">Estimativas. O teste de LH e o muco fértil registrados no app refinam a previsão.</p>`, `${lastOv ? 'última ' + sd(lastOv) : ''}${lastOv && pk ? ' · ' : ''}${pk ? 'próxima ~' + sd(pk[0]) : ''}`, '🥚')}</div>`;
+    if (lastOv || pk) winCard += `<div class="list" style="margin-top:10px">${more('Ovulação', `${past.length ? `<p><b>Dias em que você provavelmente ovulou</b> (marcados em verde sólido no calendário):</p>${past.slice(-6).reverse().map(d => `<p style="margin:3px 0">• ${fmt(d, { weekday: 'short', day: 'numeric', month: 'long' })}${d === lastOv && e ? ` · ${e.level} (${ovSrc(A.g.at(-1).start, TODAY)})` : ''}</p>`).join('')}` : ''}${pk ? `<p style="margin-top:12px"><b>${K.ovp.cur ? 'Previsão da ovulação neste ciclo' : 'Previsão para o próximo ciclo'}</b></p><p>Mais provável por volta de <b>${fmt(pk[0], { day: 'numeric', month: 'long' })}</b>, na maioria dos cenários entre ${sd(K.ovp.range[0])} e ${sd(K.ovp.range[1])} (contornos pontilhados no calendário; os mais fortes são os mais prováveis).</p><p class="mute small">Calculada a partir do dia da ovulação dos seus ciclos anteriores, contando do início ${K.ovp.cur ? 'da menstruação deste ciclo' : 'da próxima menstruação'}${F0late(A) && !K.ovp.cur ? ', que ainda não veio: se ela começar mais tarde, estas datas se deslocam junto' : ''}.</p>` : ''}<p class="note">Estimativas. O teste de LH e o muco fértil registrados no app refinam a previsão.</p>`, `${lastOv ? 'última ' + sd(lastOv) : ''}${lastOv && pk ? ' · ' : ''}${pk ? 'próxima ~' + sd(pk[0]) : ''}`, '🥚')}</div>`;
   }
   const title = new Date(cal.y, cal.m, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   return `${winCard}<div class="cal-h"><button data-act="prev">‹</button><h1 class="cap" style="margin:0">${title}</h1><button data-act="next">›</button></div>
   <div class="grid ${phOn() ? '' : 'nophase'}" id="calgrid">${cells}</div>
   <button class="chip ${phOn() ? 'on' : ''}" data-act="phtog" style="margin-top:12px">Fases: folicular e lútea</button>
-  ${more('Legenda do calendário', `<div class="lgrid">${pg ? `<span class="lgi"><b class="lg lg-pg">12</b>Gestação (a partir de ${sd(since)})</span><span class="lgi"><b class="lg lg-conc">12</b>Concepção</span><span class="lgi"><b class="lg">🎀</b>Parto previsto</span>` : ''}<span class="lgi"><b class="lg lg-per">12</b>Menstruação</span><span class="lgi"><b class="lg lg-pper">12</b>Menstruação prevista</span><span class="lgi"><b class="lg lg-pper2">12</b>Menstruação do ciclo seguinte</span><span class="lgi"><b class="lg lg-fert">12</b>Janela fértil</span><span class="lgi"><b class="lg lg-ov">12</b>Ovulação provável</span><span class="lgi"><b class="lg lg-ovp">12</b>Ovulação prevista</span><span class="lgi"><b class="lg lg-fol">12</b>Fase folicular (barra roxa)</span><span class="lgi"><b class="lg lg-lut">12</b>Fase lútea (barra amarela)</span><span class="lgi"><b class="lg lg-late">12</b>Atraso</span><span class="lgi"><b class="lg lg-x" style="color:#e8456b">♥</b>Sexo sem proteção</span><span class="lgi"><b class="lg lg-x">●</b>Outro registro</span><span class="lgi"><b class="lg lg-x">💊</b>Pílula</span></div>`, '', '🎨')}
+  ${more('Legenda do calendário', `<div class="lgrid">${pg ? `<span class="lgi"><b class="lg lg-pg">12</b>Gestação (a partir de ${sd(since)})</span><span class="lgi"><b class="lg lg-conc">12</b>Concepção</span><span class="lgi"><b class="lg">🎀</b>Parto previsto</span>` : ''}<span class="lgi"><b class="lg lg-per">12</b>Menstruação</span><span class="lgi"><b class="lg lg-pper">12</b>Menstruação prevista</span><span class="lgi"><b class="lg lg-pper2">12</b>Menstruação do ciclo seguinte</span><span class="lgi"><b class="lg lg-fert">12</b>Janela fértil (mais escuro = mais provável)</span><span class="lgi"><b class="lg lg-ov">12</b>Ovulação provável</span><span class="lgi"><b class="lg lg-ovp">12</b>Ovulação prevista</span><span class="lgi"><b class="lg lg-fol">12</b>Fase folicular (barra roxa)</span><span class="lgi"><b class="lg lg-lut">12</b>Fase lútea (barra amarela)</span><span class="lgi"><b class="lg lg-late">12</b>Atraso</span><span class="lgi"><b class="lg lg-x" style="color:#e8456b">♥</b>Sexo sem proteção</span><span class="lgi"><b class="lg lg-x">●</b>Outro registro</span><span class="lgi"><b class="lg lg-x">💊</b>Pílula</span></div>`, '', '🎨')}
   ${more('Fases do ciclo', ['mens', 'fol', 'fert', 'lut'].map(k => { const P = PHASES[k], c = { mens: 'var(--c-mens)', fol: 'var(--c-fol)', fert: 'var(--c-fert)', lut: 'var(--c-lut)' }[k]; return `<h4 class="ph" style="color:${c}">${P.e} ${P.t}</h4><p>${P.what}</p><div class="feel">${P.feel.map(([e, t]) => `<div><span>${e}</span>${t}</div>`).join('')}</div>`; }).join('') + '<p class="note">Cada pessoa sente de um jeito, e com ciclo irregular a duração de cada fase varia. Veja as datas das suas fases em Análises.</p>', 'o que é cada uma e os sintomas', '🌙')}`;}
 
 function barChart(vals, a) {
@@ -962,7 +965,7 @@ function vCfg() {
     <button class="btn alt" data-act="export">Exportar backup (.json)</button><div style="height:8px"></div>
     <button class="btn alt" data-act="import">Importar backup</button><div style="height:8px"></div>
     <button class="btn danger" data-act="wipe">Apagar tudo</button></div>
-  <p class="fine">Meu Ciclo · versão 43 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
+  <p class="fine">Meu Ciclo · versão 44 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
 }
 
 function applyGoal() { if (goalOf() === 'conceive') document.documentElement.dataset.goal = 'conceive'; else delete document.documentElement.dataset.goal; }
