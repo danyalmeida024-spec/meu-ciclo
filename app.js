@@ -962,7 +962,7 @@ function vCfg() {
     <button class="btn alt" data-act="export">Exportar backup (.json)</button><div style="height:8px"></div>
     <button class="btn alt" data-act="import">Importar backup</button><div style="height:8px"></div>
     <button class="btn danger" data-act="wipe">Apagar tudo</button></div>
-  <p class="fine">Meu Ciclo · versão 42 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
+  <p class="fine">Meu Ciclo · versão 43 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
 }
 
 function applyGoal() { if (goalOf() === 'conceive') document.documentElement.dataset.goal = 'conceive'; else delete document.documentElement.dataset.goal; }
@@ -1659,7 +1659,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) naviga
     const x = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
     history.replaceState(null, '', location.pathname + location.search);
     if (!x.logs) throw 0;
-    let n = 0; for (const [d, f] of Object.entries(x.logs)) { S.logs[d] = { ...(S.logs[d] || {}), ...f }; n++; }
+    let n = 0; for (const [d, f] of Object.entries(x.logs)) { const m = { ...(S.logs[d] || {}), ...f }; for (const k of Object.keys(m)) if (m[k] === null) delete m[k]; if (Object.keys(m).length) S.logs[d] = m; else delete S.logs[d]; n++; }
     save(); render(); notify(n + ' dias atualizados no seu histórico.');
   } catch { notify('Não consegui ler o link de atualização.'); }
 })();
