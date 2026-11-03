@@ -244,7 +244,7 @@ function marks(A) {
   const mark = o => { ov.add(o); for (let k = -5; k <= 1; k++) fert.set(add(o, k), 1); };
   A.g.forEach((x, i) => {
     const next = A.g[i + 1]?.start;
-    if (next) mark(detectOv(x.start, add(next, -1)) || add(next, -A.luteal));
+    if (next) { const d = detectOv(x.start, add(next, -1)); mark(d && diff(next, d) <= 18 ? d : add(next, -A.luteal)); } // sinal que deixaria a fase lútea > 18 dias é tentativa sem ovulação
   });
   const last = A.g.at(-1);
   if (last) {
@@ -962,7 +962,7 @@ function vCfg() {
     <button class="btn alt" data-act="export">Exportar backup (.json)</button><div style="height:8px"></div>
     <button class="btn alt" data-act="import">Importar backup</button><div style="height:8px"></div>
     <button class="btn danger" data-act="wipe">Apagar tudo</button></div>
-  <p class="fine">Meu Ciclo · versão 41 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
+  <p class="fine">Meu Ciclo · versão 42 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
 }
 
 function applyGoal() { if (goalOf() === 'conceive') document.documentElement.dataset.goal = 'conceive'; else delete document.documentElement.dataset.goal; }
