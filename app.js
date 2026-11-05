@@ -322,7 +322,8 @@ function marks(A) {
         ovp.st0 = last.start; ovp.mode = fc.ovMode; ovp.range = fc.ovRange; ovp.cur = true; ovp.fc = fc;
         const mx = Math.max(...fc.ov.values());
         for (const [d, p] of fc.ov) if (p >= mx * .6 && d >= TODAY) ovp.set(d, p / mx);
-        for (const [d, p] of fc.fert) if (d >= TODAY && !per.has(d) && !perp.has(d) && p >= .1) fert.set(d, Math.min(1, p / .3));
+        const fmx = Math.max(...[...fc.fert].filter(([d]) => d >= TODAY).map(x => x[1]), 0);
+        for (const [d, p] of fc.fert) if (d >= TODAY && !per.has(d) && !perp.has(d) && p >= Math.max(.1, fmx * .8)) fert.set(d, Math.min(1, p / .3));
       } else {
         ovp.st0 = stN; ovp.mode = nx.mode; ovp.range = nx.range; ovp.cur = false;
         const mx = Math.max(...nx.pr.values());
@@ -864,7 +865,7 @@ function vCal() {
     const fc = K.ovp.fc, rows = [];
     for (let d = TODAY; d <= add(TODAY, 40); d = add(d, 1)) { const po = fc.ov.get(d) || 0, pf = fc.fert.get(d) || 0, pc = fc.conc.get(d) || 0, pm = fc.per.get(d) || 0; if (po >= .02 || pf >= .08 || pm >= .03) rows.push([d, po, pf, pc, pm]); }
     const pct = x => x < .005 ? '–' : Math.round(x * 100) + '%';
-    winCard += `<div class="list" style="margin-top:8px">${more('Probabilidades dos próximos dias', `<p class="mute small" style="margin:0 0 8px">Calculadas pelos seus ciclos anteriores e pelos sintomas deste ciclo. Cada muco, teste de LH ou dor registrado reajusta os números.</p><div class="ptab"><div class="ph0"><span>Dia</span><span>Ovula</span><span>Fértil</span><span>Gravidez*</span><span>Menstrua</span></div>${rows.map(([d, po, pf, pc, pm]) => `<div><span>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>${pct(po)}</span><span>${pct(pf)}</span><span>${pct(pc)}</span><span>${pct(pm)}</span></div>`).join('')}</div><p class="note">*Chance de gravidez com relação sem proteção nesse dia, se a ovulação ocorrer como previsto (casais saudáveis). "Menstrua" é a chance de a menstruação começar exatamente nesse dia.</p>`, `${Math.round((fc.fert.get(TODAY) || 0) * 100)}% fértil hoje`, '📊')}</div>`;
+    winCard += `<div class="list" style="margin-top:8px">${more('Probabilidades dos próximos dias', `<p class="mute small" style="margin:0 0 8px">Calculadas pelos seus ciclos anteriores e pelos sintomas deste ciclo. Cada muco, teste de LH ou dor registrado reajusta os números. O calendário pinta só os dias de maior chance; aqui estão todos.</p><div class="ptab"><div class="ph0"><span>Dia</span><span>Ovula</span><span>Fértil</span><span>Gravidez*</span><span>Menstrua</span></div>${rows.map(([d, po, pf, pc, pm]) => `<div><span>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>${pct(po)}</span><span>${pct(pf)}</span><span>${pct(pc)}</span><span>${pct(pm)}</span></div>`).join('')}</div><p class="note">*Chance de gravidez com relação sem proteção nesse dia, se a ovulação ocorrer como previsto (casais saudáveis). "Menstrua" é a chance de a menstruação começar exatamente nesse dia.</p>`, `${Math.round((fc.fert.get(TODAY) || 0) * 100)}% fértil hoje`, '📊')}</div>`;
   }
   const title = new Date(cal.y, cal.m, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   return `${winCard}<div class="cal-h"><button data-act="prev">‹</button><h1 class="cap" style="margin:0">${title}</h1><button data-act="next">›</button></div>
@@ -1026,7 +1027,7 @@ function vCfg() {
     <button class="btn alt" data-act="export">Exportar backup (.json)</button><div style="height:8px"></div>
     <button class="btn alt" data-act="import">Importar backup</button><div style="height:8px"></div>
     <button class="btn danger" data-act="wipe">Apagar tudo</button></div>
-  <p class="fine">Meu Ciclo · versão 45 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
+  <p class="fine">Meu Ciclo · versão 46 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
 }
 
 function applyGoal() { if (goalOf() === 'conceive') document.documentElement.dataset.goal = 'conceive'; else delete document.documentElement.dataset.goal; }
