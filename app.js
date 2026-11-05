@@ -220,6 +220,47 @@ function fertProbN(A, day, cur = day) {
 const fertProb = (A, day, cur = day) => fertProbN(A, day, cur).p;
 
 // previsão da próxima menstruação: faixa; se a ovulação já foi confirmada, a faixa fica bem mais estreita
+
+// ---------- previsão probabilística do ciclo atual ----------
+// Cada ciclo passado vira um cenário coerente (duração do ciclo + dia da ovulação). Os sintomas registrados neste ciclo
+// (muco, LH, dor na ovulação) pesam cada cenário; o resultado dá a chance de ovulação, de estar fértil, de gravidez por relação e de a menstruação vir em cada dia.
+const FERT_W = [.9, .9, .7, .5, .3, .15];
+function sigLik(o, start) {
+  let w = 1;
+  for (let d = start; d <= TODAY; d = add(d, 1)) {
+    const l = S.logs[d]; if (!l) continue;
+    const k = diff(o, d);
+    if (FERT_MUC.includes(l.mucus)) w *= k < -1 ? .25 : k === -1 ? .5 : k > 5 ? .12 : FERT_W[k];
+    else if (l.mucus) w *= k === 0 ? .4 : k === 1 ? .6 : 1;
+    if (l.lh === 'Negativo') w *= k === 0 ? .35 : k === 1 ? .5 : 1;
+    if ((l.symptoms || []).includes('Dor na ovulação')) w *= Math.abs(k) <= 1 ? 3 : .6;
+  }
+  return w;
+}
+function getFc(A) { return A._fc !== undefined ? A._fc : (A._fc = computeFc(A)); }
+function computeFc(A) {
+  const last = A.g.at(-1); if (!last) return null;
+  const start = last.start, cur = diff(TODAY, start) + 1;
+  const sc = A.cyc.map((c, i, a) => ({ len: c.len, od: c.ovDay ?? c.len - A.luteal, w: .85 ** (a.length - 1 - i) }));
+  [[S.settings.cycle, .3], [28, .15], [32, .15]].forEach(([len, w]) => sc.push({ len, od: len - A.luteal, w: w * (A.cyc.length >= 4 ? .5 : 1) }));
+  const ov = new Map(), fert = new Map(), per = new Map(), conc = new Map(); let W = 0;
+  const acc = (m, d, v) => m.set(d, (m.get(d) || 0) + v);
+  for (const s of sc) for (let k = -3; k <= 3; k++) for (let j = -1; j <= 1; j++) {
+    const L = s.len + k, od = s.od + k + j, lut = L - od;
+    if (L < cur || od < 6 || lut < 9 || lut > 17) continue;
+    const od_ = add(start, od - 1);
+    const w = s.w * (4 - Math.abs(k)) * (2 - Math.abs(j)) * sigLik(od_, start) * (od < cur ? .25 : 1);
+    if (!(w > 0)) continue;
+    W += w; acc(ov, od_, w); acc(per, add(start, L), w);
+    for (let q = -5; q <= 1; q++) { const d = add(od_, q); acc(fert, d, w); acc(conc, d, w * (WIL[String(q)] || 0)); }
+  }
+  if (!(W > 0)) return null;
+  for (const m of [ov, fert, per, conc]) for (const [d, v] of m) m.set(d, v / W);
+  const mode = m => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const range = m => { let c = 0, lo = null, hi = null; for (const d of [...m.keys()].sort()) { c += m.get(d); if (lo === null && c >= .1) lo = d; if (hi === null && c >= .9) hi = d; } return [lo, hi]; };
+  return { ov, fert, per, conc, ovMode: mode(ov), ovRange: range(ov), perMode: mode(per), perRange: range(per), n: sc.length };
+}
+
 function nextPeriod(A) {
   const last = A.g.at(-1), e = ovEst(last.start, TODAY), day = diff(TODAY, last.start) + 1;
   if (e) {
@@ -227,7 +268,11 @@ function nextPeriod(A) {
     return { center: c, from: add(c, -hw), to, confirmed: e.level === 'confirmada', level: e.level, src: e.src.join(' + '), ov: e.date, late: TODAY > to, over: Math.max(diff(TODAY, to), 0), typTo: to };
   }
   const typTo = add(last.start, A.hi);
-  if (TODAY <= typTo) return { center: add(last.start, A.cycle), from: add(last.start, A.lo), to: typTo, confirmed: false, late: false, over: 0, typTo };
+  if (TODAY <= typTo) {
+    const fc = getFc(A);
+    if (fc) return { center: fc.perMode, from: fc.perRange[0], to: fc.perRange[1], confirmed: false, late: false, over: 0, typTo, fc: true };
+    return { center: add(last.start, A.cycle), from: add(last.start, A.lo), to: typTo, confirmed: false, late: false, over: 0, typTo };
+  }
   // passou da faixa habitual: baseia-se nos seus ciclos anteriores que também passaram deste dia
   const over = diff(TODAY, typTo), cond = A.samples.filter(([L]) => L >= day);
   if (cond.length) {
@@ -239,7 +284,7 @@ function nextPeriod(A) {
 const isRegular = A => A.n >= 3 && A.hi - A.lo <= 6;
 
 function marks(A) {
-  const per = new Set(), pper = new Set(), pper2 = new Set(), fert = new Map(), ov = new Set(), late = new Set();
+  const per = new Set(), perp = new Set(), pper = new Set(), pper2 = new Set(), fert = new Map(), ov = new Set(), late = new Set();
   A.g.forEach(x => { for (let d = x.start; d <= x.end; d = add(d, 1)) per.add(d); });
   const mark = o => { ov.add(o); for (let k = -5; k <= 1; k++) fert.set(add(o, k), 1); };
   A.g.forEach((x, i) => {
@@ -251,7 +296,7 @@ function marks(A) {
     const F = nextPeriod(A), e = ovEst(last.start, TODAY), cur = diff(TODAY, last.start) + 1;
     if (!F.nobase) for (let d = F.from; d <= F.to; d = add(d, 1)) if (diff(F.to, F.from) <= 6 || Math.abs(diff(d, F.center)) <= 2) pper.add(d);
     // menstruação em andamento: mostra os dias esperados (duração habitual) mesmo que só o 1º dia tenha sido registrado
-    if (diff(TODAY, last.end) <= 1) for (let d = last.start; d <= add(last.start, A.period - 1); d = add(d, 1)) per.add(d);
+    for (let d = add(last.end, 1); d <= add(last.start, A.period - 1); d = add(d, 1)) if (d <= add(TODAY, A.period) && !S.logs[d]?.flow) perp.add(d);
     if (F.late && !F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
     if (F.late && F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
     if (e) mark(e.date);
@@ -272,14 +317,16 @@ function marks(A) {
     const F2 = nextPeriod(A), e2 = ovEst(last.start, TODAY), happened = e2 && e2.level !== 'iminente';
     if (!F2.nobase) {
       const stN = F2.center > TODAY ? F2.center : add(TODAY, 1); nx.st0 = stN; Object.assign(nx, dist(stN, null));
-      const curCycle = !happened && !F2.late, D = curCycle ? dist(last.start, TODAY) : nx;
-      ovp.st0 = curCycle ? last.start : stN; ovp.mode = D.mode; ovp.range = D.range; ovp.cur = curCycle;
-      const mx = Math.max(...D.pr.values());
-      for (const [d, p] of D.pr) if (p >= mx * .6 && d >= TODAY) ovp.set(d, p / mx);
+      const fc = !happened && !F2.late ? getFc(A) : null, curCycle = !!fc;
       if (curCycle) {
-        const fp = new Map(); let fm = 0;
-        for (let d = TODAY; d <= add(TODAY, 60); d = add(d, 1)) { let p = 0; for (let k = -1; k <= 5; k++) p += D.pr.get(add(d, k)) || 0; fp.set(d, p); fm = Math.max(fm, p); }
-        for (const [d, p] of fp) if (p >= fm * .45 && !per.has(d)) fert.set(d, p >= fm * .8 ? 1 : .4);
+        ovp.st0 = last.start; ovp.mode = fc.ovMode; ovp.range = fc.ovRange; ovp.cur = true; ovp.fc = fc;
+        const mx = Math.max(...fc.ov.values());
+        for (const [d, p] of fc.ov) if (p >= mx * .6 && d >= TODAY) ovp.set(d, p / mx);
+        for (const [d, p] of fc.fert) if (d >= TODAY && !per.has(d) && !perp.has(d) && p >= .1) fert.set(d, Math.min(1, p / .3));
+      } else {
+        ovp.st0 = stN; ovp.mode = nx.mode; ovp.range = nx.range; ovp.cur = false;
+        const mx = Math.max(...nx.pr.values());
+        for (const [d, p] of nx.pr) if (p >= mx * .6 && d >= TODAY) ovp.set(d, p / mx);
       }
     }
   }
@@ -301,7 +348,7 @@ function marks(A) {
       tl.next = { start: st0, mens: [st0, add(st0, A.period - 1)], fol: [add(st0, A.period), add(no, -1)], fert: [add(no, -5), add(no, 1)], ov: no, ovRange: nx.range, lut: [add(no, 1), add(no, A.luteal)], nextStart: add(no, A.luteal + 1) };
     }
   }
-  return { per, pper, pper2, fert, ov, late, ovp, ph, tl };
+  return { per, perp, pper, pper2, fert, ov, late, ovp, ph, tl };
 }
 
 function phaseOf(date, A) {
@@ -309,9 +356,9 @@ function phaseOf(date, A) {
   if (idx < 0) return null;
   const x = A.g[idx], next = A.g[idx + 1]?.start || add(x.start, A.cycle);
   const day = diff(date, x.start) + 1;
-  const plen = Math.max(diff(x.end, x.start) + 1, 1);
+  const isLast = idx === A.g.length - 1, plen = Math.max(diff(x.end, x.start) + 1, isLast ? A.period : 1);
   if (day <= plen) return 'menstrual';
-  const ov = detectOv(x.start, add(next, -1)) || add(next, -A.luteal);
+  const ov = detectOv(x.start, add(next, -1)) || (isLast && getFc(A)?.ovMode) || add(next, -A.luteal);
   if (date < add(ov, -5)) return 'folicular';
   if (date <= add(ov, 1)) return 'fertil';
   return 'lutea';
@@ -332,6 +379,12 @@ function fertility(A) {
     if (d < -1) return { ...base, level: 'Baixa', txt: `Ovulação já ocorreu (${src})` };
     return { ...base, level: 'Alta', txt: `Ovulação ${tag} em ${sd(o)}` };
   }
+  if (F.fc) {
+    const fc = getFc(A), pf = fc.fert.get(TODAY) || 0, pc = fc.conc.get(TODAY) || 0;
+    let level = pf >= .5 ? 'Alta' : pf >= .2 ? 'Média' : 'Baixa';
+    if (mucus) level = 'Alta';
+    return { level, p: pf, pc, ov: fc.ovMode, txt: `${Math.round(pf * 100)}% de chance de estar na janela fértil · ~${Math.round(pc * 100)}% de gravidez por relação` };
+  }
   const { p, n } = fertProbN(A, day);
   if (p === null) return { level: 'Incerta', txt: `Dia ${day}, além de tudo que já vi nos seus ciclos: ovulação incerta` };
   let level = p >= .5 ? 'Alta' : p >= .2 ? 'Média' : 'Baixa';
@@ -345,6 +398,7 @@ function fertility(A) {
 function periodProb(A, F, days) {
   const last = A.g.at(-1), day = diff(TODAY, last.start) + 1;
   if (F.nobase) return null;
+  if (F.fc) { const fc = getFc(A); let t = 0; for (let i = 0; i <= days; i++) t += fc.per.get(add(TODAY, i)) || 0; return Math.round(100 * t); }
   if (F.level) {
     const from = Math.max(diff(F.from, TODAY), 0), to = diff(F.to, TODAY);
     if (to < from) return null;
@@ -384,7 +438,7 @@ function cycleStrip(A, last, F, f, day) {
     if (d <= plen) c.push('p');
     let p = 0;
     if (ovDay && d >= ovDay - 5 && d <= ovDay + 1) p = 1;
-    else if (!ovDay && d >= day) p = fertProb(A, d, day) ?? 0;
+    else if (!ovDay && d >= day) p = F.fc ? (getFc(A).fert.get(add(last.start, d - 1)) || 0) : fertProb(A, d, day) ?? 0;
     if (p >= .15 && d > plen) c.push('f');
     if (d === ovDay) c.push('o');
     if (d >= wFrom && d <= wTo) c.push('w');
@@ -411,6 +465,7 @@ function conceiveInfo(A) {
   const last = A.g.at(-1), day = diff(TODAY, last.start) + 1, F = nextPeriod(A), f = fertility(A), e = ovEst(last.start, TODAY), beyond = F.late;
   let ov = null, src = null;
   if (e) { ov = e.date; src = e.level; }
+  else if (F.fc) { ov = getFc(A).ovMode; src = 'estimada'; }
   else if (isRegular(A)) { ov = add(add(last.start, A.cycle), -A.luteal); src = 'estimada'; }
   else { const m = ovMedianDay(A, day); if (m !== null) { ov = add(last.start, m - 1); src = 'estimada'; } }
   const win = ov ? [add(ov, -5), add(ov, 1)] : null, best = ov ? [add(ov, -2), ov] : null;
@@ -521,7 +576,7 @@ function vHojeConceive(A, last) {
   <div class="tiles4">
     <button class="tile" data-act="info" data-k="c_win"><small>Janela fértil</small><b>${win ? sr(win[0], win[1]) : '—'}</b><em>${src || 'sem estimativa'}</em></button>
     <button class="tile" data-act="info" data-k="c_win"><small>Melhores dias</small><b>${best ? sr(best[0], best[1]) : '—'}</b><em>${ov ? 'ovulação ' + sd(ov) : ''}</em></button>
-    <button class="tile" data-act="info" data-k="c_chance"><small>Chance hoje</small><b style="color:${col}">${f ? f.level : '—'}</b><em>${f?.p != null ? Math.round(f.p * 100) + '% dos ciclos' : f?.ev ? 'ovulação ' + f.level2 : ''}</em></button>
+    <button class="tile" data-act="info" data-k="c_chance"><small>Chance hoje</small><b style="color:${col}">${f ? f.level : '—'}</b><em>${f?.pc != null ? `${Math.round(f.p * 100)}% fértil · ~${Math.round(f.pc * 100)}% gravidez/relação` : f?.p != null ? Math.round(f.p * 100) + '% dos ciclos' : f?.ev ? 'ovulação ' + f.level2 : ''}</em></button>
     <button class="tile" data-act="info" data-k="c_test"><small>Teste de gravidez</small><b>${st === 'late' ? 'Agora' : sd(testDate)}</b><em>${st === 'late' ? 'ciclo atrasado' : tdays > 0 ? `em ${tdays} dias` : 'já pode'}</em></button>
   </div>
   <button class="wide" data-act="info" data-k="c_tries"><span>Tentativas na janela</span><b>${tries}</b></button>
@@ -764,7 +819,7 @@ function vHoje() {
   <button class="btn regbtn" data-act="log" data-d="${TODAY}">${S.logs[TODAY] ? '✎ Editar registro de hoje' : '＋ Registrar hoje'}</button>
   ${cpTile(cm)}${insightsCard(ins)}
   <div class="tiles4">
-    <button class="tile" data-act="info" data-k="h_mens"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : sr(F.from, F.to)}</b><em>${F.nobase ? `dia ${day}, além do histórico` : F.extended ? `ciclos longos: ~${sd(F.center)}` : `provável ${sd(F.center)}`}</em></button>
+    <button class="tile" data-act="info" data-k="h_mens"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : F.fc && diff(F.to, F.from) > 6 ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.nobase ? `dia ${day}, além do histórico` : F.extended ? `ciclos longos: ~${sd(F.center)}` : F.fc && diff(F.to, F.from) > 6 ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></button>
     <button class="tile" data-act="info" data-k="h_ov"><small>Ovulação</small><b>${ovTile[0]}</b><em>${ovTile[1]}</em></button>
     <button class="tile" data-act="info" data-k="h_chance"><small>Chance hoje</small><b style="color:${col}">${f ? f.level : '—'}</b><em>${f?.p != null ? Math.round(f.p * 100) + '% dos ciclos' : f?.ev ? 'ovulação ' + f.level2 : ''}</em></button>
     <button class="tile" data-act="info" data-k="h_mens"><small>Menstrua em 7 dias</small><b>${pr == null ? '—' : pr + '%'}</b><em>${pr == null ? 'fora do padrão' : 'de chance'}</em></button>
@@ -776,7 +831,7 @@ const F0late = A => nextPeriod(A).late;
 const phOn = () => { try { return localStorage.getItem('ciclo.ph') !== '0'; } catch { return true; } };
 function vCal() {
   const A = analyze(), K = marks(A), pg = pregInfo(), since = pregSince(), ci = pg ? conceptionInfo(pg) : null;
-  if (pg) { for (const d of [...K.pper, ...K.pper2, ...K.late, ...K.ov]) if (d >= since) { K.pper.delete(d); K.pper2.delete(d); K.late.delete(d); K.ov.delete(d); K.ovp.delete(d); K.ph.delete(d); } for (const d of [...K.ovp.keys(), ...K.ph.keys()]) if (d >= since) { K.ovp.delete(d); K.ph.delete(d); } for (const d of [...K.fert.keys()]) if (d >= since) K.fert.delete(d); }
+  if (pg) { for (const d of [...K.pper, ...K.pper2, ...K.late, ...K.ov, ...K.perp]) if (d >= since) { K.perp.delete(d); K.pper.delete(d); K.pper2.delete(d); K.late.delete(d); K.ov.delete(d); K.ovp.delete(d); K.ph.delete(d); } for (const d of [...K.ovp.keys(), ...K.ph.keys()]) if (d >= since) { K.ovp.delete(d); K.ph.delete(d); } for (const d of [...K.fert.keys()]) if (d >= since) K.fert.delete(d); }
   const first = new Date(cal.y, cal.m, 1, 12), n = new Date(cal.y, cal.m + 1, 0).getDate();
   const best = new Set();
   if (goalOf() === 'conceive') K.ov.forEach(o => { for (let k = -2; k <= 0; k++) best.add(add(o, k)); });
@@ -786,7 +841,7 @@ function vCal() {
     const s = iso(new Date(cal.y, cal.m, d, 12));
     const L = S.logs[s] || {};
     const inPg = pg && s >= since && s <= add(pg.dpp, 14), pgd = inPg ? diff(s, pg.dum) : 0;
-    const c = ['d', inPg && !K.per.has(s) ? 'pg' + (s === pg.dpp ? ' dpp' : '') + (s === ci.ov ? ' conc' : '') : '', K.per.has(s) ? 'per' : K.late.has(s) ? 'late' : K.pper.has(s) ? 'pper' : K.pper2.has(s) ? 'pper2' : K.fert.has(s) ? 'fert' : '', K.ov.has(s) ? 'ov' : K.ovp.has(s) ? 'ovp' : '', K.ph.has(s) ? 'ph-' + K.ph.get(s) : '', best.has(s) ? 'best' : '', s === TODAY ? 'today' : ''].join(' ');
+    const c = ['d', K.perp.has(s) && !K.per.has(s) ? 'perp' : '', inPg && !K.per.has(s) ? 'pg' + (s === pg.dpp ? ' dpp' : '') + (s === ci.ov ? ' conc' : '') : '', K.per.has(s) ? 'per' : K.late.has(s) ? 'late' : K.pper.has(s) ? 'pper' : K.pper2.has(s) ? 'pper2' : K.fert.has(s) ? 'fert' : '', K.ov.has(s) ? 'ov' : K.ovp.has(s) ? 'ovp' : '', K.ph.has(s) ? 'ph-' + K.ph.get(s) : '', best.has(s) ? 'best' : '', s === TODAY ? 'today' : ''].join(' ');
     const heart = L.sex && L.sex !== 'Não' ? '<b>♥</b>' : '';
     const pillM = (L.meds || []).includes('Anticoncepcional') ? '<u>💊</u>' : '', spotM = L.flow === 'spot' ? '<s></s>' : '';
     const dot = Object.keys(L).some(k => k !== 'flow' && k !== 'sex' && k !== 'meds') ? '<i></i>' : '';
@@ -804,6 +859,12 @@ function vCal() {
     const past = [...K.ov].filter(d => d <= TODAY).sort(), lastOv = past.at(-1), pk = [...K.ovp.entries()].sort((a, b) => b[1] - a[1])[0], ks = [...K.ovp.keys()].sort();
     const e = ovEst(A.g.at(-1).start, TODAY);
     if (lastOv || pk) winCard += `<div class="list" style="margin-top:10px">${more('Ovulação', `${past.length ? `<p><b>Dias em que você provavelmente ovulou</b> (marcados em verde sólido no calendário):</p>${past.slice(-6).reverse().map(d => `<p style="margin:3px 0">• ${fmt(d, { weekday: 'short', day: 'numeric', month: 'long' })}${d === lastOv && e ? ` · ${e.level} (${ovSrc(A.g.at(-1).start, TODAY)})` : ''}</p>`).join('')}` : ''}${pk ? `<p style="margin-top:12px"><b>${K.ovp.cur ? 'Previsão da ovulação neste ciclo' : 'Previsão para o próximo ciclo'}</b></p><p>Mais provável por volta de <b>${fmt(pk[0], { day: 'numeric', month: 'long' })}</b>, na maioria dos cenários entre ${sd(K.ovp.range[0])} e ${sd(K.ovp.range[1])} (contornos pontilhados no calendário; os mais fortes são os mais prováveis).</p><p class="mute small">Calculada a partir do dia da ovulação dos seus ciclos anteriores, contando do início ${K.ovp.cur ? 'da menstruação deste ciclo' : 'da próxima menstruação'}${F0late(A) && !K.ovp.cur ? ', que ainda não veio: se ela começar mais tarde, estas datas se deslocam junto' : ''}.</p>` : ''}<p class="note">Estimativas. O teste de LH e o muco fértil registrados no app refinam a previsão.</p>`, `${lastOv ? 'última ' + sd(lastOv) : ''}${lastOv && pk ? ' · ' : ''}${pk ? 'próxima ~' + sd(pk[0]) : ''}`, '🥚')}</div>`;
+  }
+  if (!pg && K.ovp.fc) {
+    const fc = K.ovp.fc, rows = [];
+    for (let d = TODAY; d <= add(TODAY, 40); d = add(d, 1)) { const po = fc.ov.get(d) || 0, pf = fc.fert.get(d) || 0, pc = fc.conc.get(d) || 0, pm = fc.per.get(d) || 0; if (po >= .02 || pf >= .08 || pm >= .03) rows.push([d, po, pf, pc, pm]); }
+    const pct = x => x < .005 ? '–' : Math.round(x * 100) + '%';
+    winCard += `<div class="list" style="margin-top:8px">${more('Probabilidades dos próximos dias', `<p class="mute small" style="margin:0 0 8px">Calculadas pelos seus ciclos anteriores e pelos sintomas deste ciclo. Cada muco, teste de LH ou dor registrado reajusta os números.</p><div class="ptab"><div class="ph0"><span>Dia</span><span>Ovula</span><span>Fértil</span><span>Gravidez*</span><span>Menstrua</span></div>${rows.map(([d, po, pf, pc, pm]) => `<div><span>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</span><span>${pct(po)}</span><span>${pct(pf)}</span><span>${pct(pc)}</span><span>${pct(pm)}</span></div>`).join('')}</div><p class="note">*Chance de gravidez com relação sem proteção nesse dia, se a ovulação ocorrer como previsto (casais saudáveis). "Menstrua" é a chance de a menstruação começar exatamente nesse dia.</p>`, `${Math.round((fc.fert.get(TODAY) || 0) * 100)}% fértil hoje`, '📊')}</div>`;
   }
   const title = new Date(cal.y, cal.m, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   return `${winCard}<div class="cal-h"><button data-act="prev">‹</button><h1 class="cap" style="margin:0">${title}</h1><button data-act="next">›</button></div>
@@ -965,7 +1026,7 @@ function vCfg() {
     <button class="btn alt" data-act="export">Exportar backup (.json)</button><div style="height:8px"></div>
     <button class="btn alt" data-act="import">Importar backup</button><div style="height:8px"></div>
     <button class="btn danger" data-act="wipe">Apagar tudo</button></div>
-  <p class="fine">Meu Ciclo · versão 44 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
+  <p class="fine">Meu Ciclo · versão 45 · ${Object.keys(S.logs).length} dias registrados · código ${dataCode()}</p>`;
 }
 
 function applyGoal() { if (goalOf() === 'conceive') document.documentElement.dataset.goal = 'conceive'; else delete document.documentElement.dataset.goal; }
@@ -1053,11 +1114,19 @@ function dayCard(sec) {
   const n = secCount(sec);
   return `<section class="dc2" id="sec-${sec.id}" style="--c:${sec.c}"><header><h3>${sec.t}</h3><span class="cnt" data-cnt="${sec.id}">${n ? (sec.note ? 'escrito' : `${n} selecionado${n > 1 ? 's' : ''}`) : ''}</span></header>${body}</section>`;
 }
+function dayProb(date) {
+  if (S.settings.pregnancy || date < TODAY) return '';
+  const fc = getFc(analyze()); if (!fc) return '';
+  const po = fc.ov.get(date) || 0, pf = fc.fert.get(date) || 0, pc = fc.conc.get(date) || 0, pm = fc.per.get(date) || 0;
+  if (po < .01 && pf < .03 && pm < .02) return '';
+  const r = x => x < .005 ? '<1%' : Math.round(x * 100) + '%';
+  return `<small class="dprob">Fértil ${r(pf)} · gravidez/relação ${r(pc)} · ovula ${r(po)}${pm >= .02 ? ' · menstrua ' + r(pm) : ''}</small>`;
+}
 function openDay(date) {
   DAY = { date, L: structuredClone(S.logs[date] || {}) };
   const cd = cycleDayOf(date), title = date === TODAY ? 'Hoje' : fmt(date, { weekday: 'short', day: 'numeric', month: 'short' });
   $sheet.className = 'full';
-  $sheet.innerHTML = `<div class="dh"><button class="ib" data-act="close" aria-label="Fechar">✕</button><div class="dt"><b>${title}</b><small>${S.settings.pregnancy && DAY && date >= pregSince() ? `${Math.floor(diff(date, S.settings.pregnancy.dum) / 7)}s ${diff(date, S.settings.pregnancy.dum) % 7}d de gestação` : cd ? cd + 'º dia do ciclo' : 'sem ciclo registrado'}</small></div><span class="dnav"><button class="ib" data-act="dprev" aria-label="Dia anterior">‹</button><button class="ib" data-act="dnext" ${date >= TODAY ? 'disabled' : ''} aria-label="Próximo dia">›</button></span></div>
+  $sheet.innerHTML = `<div class="dh"><button class="ib" data-act="close" aria-label="Fechar">✕</button><div class="dt"><b>${title}</b><small>${S.settings.pregnancy && DAY && date >= pregSince() ? `${Math.floor(diff(date, S.settings.pregnancy.dum) / 7)}s ${diff(date, S.settings.pregnancy.dum) % 7}d de gestação` : cd ? cd + 'º dia do ciclo' : 'sem ciclo registrado'}</small>${dayProb(date)}</div><span class="dnav"><button class="ib" data-act="dprev" aria-label="Dia anterior">‹</button><button class="ib" data-act="dnext" ${date >= TODAY ? 'disabled' : ''} aria-label="Próximo dia">›</button></span></div>
   <div class="ds"><input id="dq" type="search" placeholder="Buscar sintoma, humor…" autocomplete="off"><div class="jumps">${daySecs().map(x => `<button class="jp" data-act="jump" data-id="${x.id}" style="--c:${x.c}">${x.t}</button>`).join('')}</div></div>
   <div class="dsc" id="dsc">${daySecs().map(dayCard).join('')}<div class="dend"></div></div><div class="toast" id="toast">Salvo ✓</div>`;
   if (!$sheet.open) $sheet.showModal();

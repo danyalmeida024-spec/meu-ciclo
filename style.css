@@ -469,3 +469,12 @@ dialog[open]:not(.full){animation:sheetup .28s cubic-bezier(.2,.8,.2,1)}
 .morerow+.morerow{margin-top:8px}.chip+.morerow{margin-top:14px}
 .d.today.per{background:linear-gradient(var(--c-mens),var(--c-mens)) !important;box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--pink)}
 .d.today.per::before{color:#fff}
+
+.ptab>div{display:grid;grid-template-columns:1.5fr 1fr 1fr 1.1fr 1.1fr;gap:4px;padding:7px 0;border-top:1px solid var(--line);font-size:13px;text-align:right}
+.ptab>div>span:first-child{text-align:left;font-weight:600}
+.ptab .ph0{font-size:10.5px;color:var(--mute);border-top:0;font-weight:700}
+
+.d.perp{background:rgba(224,38,63,.78) !important;color:#fff !important;border:0 !important}
+.d.fert{background:rgba(31,157,99,calc(.07 + var(--p,1)*.3)) !important}
+.dprob{display:block;color:var(--pink);font-weight:600;font-size:11px;margin-top:1px}
+.ptab>div{grid-template-columns:1.9fr .9fr .9fr 1.1fr 1.1fr}
