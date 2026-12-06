@@ -274,7 +274,7 @@ function nextPeriod(A) {
   const last = A.g.at(-1), e = ovEst(last.start, TODAY), day = diff(TODAY, last.start) + 1;
   if (e) {
     const c = add(e.date, A.luteal), hw = e.level === 'confirmada' ? 2 : e.level === 'provável' ? 3 : 4, to = add(c, hw);
-    return { center: c, from: add(c, -hw), to, confirmed: e.level === 'confirmada', level: e.level, src: e.src.join(' + '), ov: e.date, late: TODAY > to, over: Math.max(diff(TODAY, to), 0), typTo: to };
+    return { center: c, from: add(c, -hw), to, confirmed: e.level === 'confirmada', level: e.level, src: e.src.join(' + '), ov: e.date, late: TODAY > add(c, 1), over: Math.max(diff(TODAY, c), 0), typTo: add(c, 1) };
   }
   const typTo = add(last.start, Math.min(A.hi, A.cycle)); // atraso conta a partir da data esperada, não do seu ciclo mais longo
   if (TODAY <= typTo) {
@@ -306,8 +306,7 @@ function marks(A) {
     if (!F.nobase) for (let d = F.from; d <= F.to; d = add(d, 1)) if (diff(F.to, F.from) <= 6 || Math.abs(diff(d, F.center)) <= 2) pper.add(d);
     // menstruação em andamento: mostra os dias esperados (duração habitual) mesmo que só o 1º dia tenha sido registrado
     for (let d = add(last.end, 1); d <= add(last.start, A.period - 1); d = add(d, 1)) if (d <= add(TODAY, A.period) && !S.logs[d]?.flow) perp.add(d);
-    if (F.late && !F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
-    if (F.late && F.extended) for (let d = add(F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d);
+    if (F.late) { for (const d of [...pper]) if (d < TODAY) pper.delete(d); for (let d = add(F.ov ? F.center : F.typTo, 1); d <= TODAY; d = add(d, 1)) late.add(d); } // atrasada: dias esperados que passaram viram 'atraso', não previsão
     if (e) mark(e.date);
     else if (isRegular(A)) {
       for (let k = 1; k <= 3; k++) { const ns = add(last.start, k * A.cycle); mark(add(ns, -A.luteal)); if (k > 1) for (let j = 0; j < A.period; j++) pper.add(add(ns, j)); }
@@ -409,6 +408,7 @@ function periodProb(A, F, days) {
   const last = A.g.at(-1), day = diff(TODAY, last.start) + 1;
   if (F.nobase) return null;
   if (F.fc) { const fc = getFc(A); let t = 0; for (let i = 0; i <= days; i++) t += fc.per.get(add(TODAY, i)) || 0; return Math.round(100 * t); }
+  if (F.level && F.late) return null; // já atrasada: a janela de sinais passou, não dá para dar uma % honesta
   if (F.level) {
     const from = Math.max(diff(F.from, TODAY), 0), to = diff(F.to, TODAY);
     if (to < from) return null;
@@ -871,7 +871,7 @@ function vCal() {
   else if (A.g.length) {
     const c = conceiveInfo(A), F = c.F;
     const win = c.win ? sr(c.win[0], c.win[1]) : '—', best = c.best ? sr(c.best[0], c.best[1]) : '';
-    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : diff(F.to, F.from) > 6 && !F.late ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.nobase ? 'além do histórico' : diff(F.to, F.from) > 6 && !F.late ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div>${refineHint(A)}<p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
+    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.late && F.ov ? `Atrasada ${F.over} dia${F.over > 1 ? 's' : ''}` : F.nobase ? 'Sem base' : diff(F.to, F.from) > 6 && !F.late ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.late && F.ov ? `esperada em ${sd(F.center)} · faça um teste` : F.nobase ? 'além do histórico' : diff(F.to, F.from) > 6 && !F.late ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div>${refineHint(A)}<p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
   }
   if (!pg && A.g.length) {
     const past = [...K.ov].filter(d => d <= TODAY).sort(), lastOv = past.at(-1), pk = [...K.ovp.entries()].sort((a, b) => b[1] - a[1])[0], ks = [...K.ovp.keys()].sort();
