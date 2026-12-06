@@ -267,7 +267,7 @@ function nextPeriod(A) {
     const c = add(e.date, A.luteal), hw = e.level === 'confirmada' ? 2 : e.level === 'provável' ? 3 : 4, to = add(c, hw);
     return { center: c, from: add(c, -hw), to, confirmed: e.level === 'confirmada', level: e.level, src: e.src.join(' + '), ov: e.date, late: TODAY > to, over: Math.max(diff(TODAY, to), 0), typTo: to };
   }
-  const typTo = add(last.start, A.hi);
+  const typTo = add(last.start, Math.min(A.hi, A.cycle)); // atraso conta a partir da data esperada, não do seu ciclo mais longo
   if (TODAY <= typTo) {
     const fc = getFc(A);
     if (fc) return { center: fc.perMode, from: fc.perRange[0], to: fc.perRange[1], confirmed: false, late: false, over: 0, typTo, fc: true };
