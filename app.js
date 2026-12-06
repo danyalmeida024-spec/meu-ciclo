@@ -233,7 +233,16 @@ function sigLik(o, start) {
     if (FERT_MUC.includes(l.mucus)) w *= k < -1 ? .25 : k === -1 ? .5 : k > 5 ? .12 : FERT_W[k];
     else if (l.mucus) w *= k === 0 ? .4 : k === 1 ? .6 : 1;
     if (l.lh === 'Negativo') w *= k === 0 ? .35 : k === 1 ? .5 : 1;
+    if (l.lh === 'Positivo') w *= k === 1 ? 4 : k === 0 || k === 2 ? 2.5 : .15;
     if ((l.symptoms || []).includes('Dor na ovulação')) w *= Math.abs(k) <= 1 ? 3 : .6;
+  }
+  // temperatura basal: subida sustentada (3 dias ≥0,2 °C acima dos 6 anteriores) marca a ovulação no dia anterior à subida
+  const T = []; for (let d = start; d <= TODAY; d = add(d, 1)) { const t = parseFloat(String(S.logs[d]?.temp ?? '').replace(',', '.')); if (t >= 34 && t <= 42) T.push([d, t]); }
+  if (T.length >= 7) {
+    let shift = null;
+    for (let i = 6; i + 2 < T.length && !shift; i++) { const base = T.slice(i - 6, i).reduce((a, x) => a + x[1], 0) / 6; if (T[i][1] >= base + .2 && T[i + 1][1] >= base + .2 && T[i + 2][1] >= base + .2) shift = T[i][0]; }
+    if (shift) { const k = Math.abs(diff(o, add(shift, -1))); w *= k === 0 ? 3 : k === 1 ? 2 : k === 2 ? 1 : .2; }
+    else if (diff(TODAY, o) >= 3) w *= .3; // sem subida de temperatura: improvável que já tenha ovulado
   }
   return w;
 }
@@ -828,6 +837,14 @@ function vHoje() {
   <p class="fine">Estimativas · não é método contraceptivo</p>`;
 }
 
+function refineHint(A) {
+  const last = A.g.at(-1); if (!last || S.settings.pregnancy) return '';
+  const sig = d => { const l = S.logs[d]; return l && (l.mucus || l.lh || l.temp); };
+  let since = null; for (let d = TODAY; d >= last.start; d = add(d, -1)) if (sig(d)) { since = d; break; }
+  const gap = since ? diff(TODAY, since) : diff(TODAY, last.start) + 1;
+  if (gap < 3) return '';
+  return `<button class="nstep" data-act="log" data-d="${TODAY}" style="width:100%;text-align:left;margin:8px 0"><span class="nsi">🎯</span><span class="nst"><small>Para ficar mais certeiro</small><b>${since ? `Sem muco, LH ou temperatura desde ${sd(since)}` : `Nenhum muco, LH ou temperatura neste ciclo`}</b><em>Registre hoje: o período fértil e a ovulação se ajustam na hora ao que você sente</em></span></button>`;
+}
 const F0late = A => nextPeriod(A).late;
 const phOn = () => { try { return localStorage.getItem('ciclo.ph') !== '0'; } catch { return true; } };
 function vCal() {
@@ -854,7 +871,7 @@ function vCal() {
   else if (A.g.length) {
     const c = conceiveInfo(A), F = c.F;
     const win = c.win ? sr(c.win[0], c.win[1]) : '—', best = c.best ? sr(c.best[0], c.best[1]) : '';
-    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : diff(F.to, F.from) > 6 && !F.late ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.nobase ? 'além do histórico' : diff(F.to, F.from) > 6 && !F.late ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div><p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
+    winCard = `<div class="predrow"><div class="pred p1"><small>Próxima menstruação</small><b>${F.nobase ? 'Sem base' : diff(F.to, F.from) > 6 && !F.late ? sr(add(F.center, -2), add(F.center, 2)) : sr(F.from, F.to)}</b><em>${F.nobase ? 'além do histórico' : diff(F.to, F.from) > 6 && !F.late ? `mais provável · faixa ${sr(F.from, F.to)}` : `provável ${sd(F.center)}`}</em></div><div class="pred p2"><small>Período fértil</small><b>${win}</b><em>${best ? `melhores dias ${best}` : 'sem estimativa'}</em></div></div>${refineHint(A)}<p class="note">Previsão com base nos seus ${A.n} ciclos (${A.min ?? '—'} a ${A.max ?? '—'} dias)${F.extended && !F.nobase ? ` · como o ciclo passou do habitual, usei seus ciclos longos` : ''}.</p>`;
   }
   if (!pg && A.g.length) {
     const past = [...K.ov].filter(d => d <= TODAY).sort(), lastOv = past.at(-1), pk = [...K.ovp.entries()].sort((a, b) => b[1] - a[1])[0], ks = [...K.ovp.keys()].sort();
